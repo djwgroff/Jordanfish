@@ -17,3 +17,56 @@ go test ./...
 For terminal play, run `go run . -cli`. Enter moves like `e2e4` or `a7a8q`.
 Use `engine [depth]` for an engine move, `draw` to offer or accept a draw,
 `claim [move]` to claim a draw, and `resign` or `quit` to finish.
+
+## Benchmarks
+
+### Compare changes
+
+From the project directory, run the PowerShell script with Git and Go installed.
+
+```powershell
+.\benchmark.ps1
+```
+
+With staged, unstaged, or new engine files, the script compares the working
+tree against `HEAD`. With no engine edits, it compares the two most recent
+commits that changed engine files. Edits to tests and documentation don't
+affect baseline selection. Pass a revision to choose a different baseline.
+
+```powershell
+.\benchmark.ps1 HEAD~1
+.\benchmark.ps1 -Bench . -Benchtime 500ms -Samples 7
+```
+
+The default runs the search benchmarks with five samples of three searches per
+position. The second example runs all benchmarks. Both versions use the current
+`benchmark_test.go` in temporary directories, so your checkout stays in place.
+Older revisions must still support the functions used by the benchmarks.
+
+The table compares medians and shows percentage changes from the baseline.
+Lower time per search is better. Check `nodes/op` to see if the engine searched
+fewer nodes and `nodes/s` to see if it processed them faster. Small differences
+can be timing noise.
+
+If Windows blocks local scripts, run this command for a single session.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\benchmark.ps1
+```
+
+### Run benchmarks directly
+
+Run the full search three times per position for a quick comparison:
+
+```sh
+go test -run '^$' -bench '^BenchmarkSearch$' -benchtime=3x -benchmem
+```
+
+Each search starts with a fresh transposition table and uses iterative deepening.
+The starting position and rook endgame use depth 6. Kiwipete uses depth 4
+because its tactical exchanges extend the search. Compare `ns/op` (time per
+search) alongside `nodes/op` (total work), `nodes/s` (throughput), `B/op`
+and `allocs/op` (memory and allocation count per search).
+
+Run all benchmarks, including move generation and perft, with
+`go test -run '^$' -bench . -benchmem`. Add `-count=5` to see run-to-run variation.

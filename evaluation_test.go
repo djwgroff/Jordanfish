@@ -1,0 +1,274 @@
+package main
+
+import "testing"
+
+func TestEvaluationSymmetry(t *testing.T) {
+	for _, fen := range []string{
+		startFEN,
+		"r3k2r/pp3ppp/2n1bn2/2qp4/3P4/2N1PN2/PPQ1BPPP/R3K2R w KQkq - 0 1",
+	} {
+		b, err := boardFromFEN(fen)
+		if err != nil {
+			t.Fatal(err)
+		}
+		original := b
+		var mirrored Board
+		for square, p := range b.squares {
+			if p != None {
+				mirrored.squares[square^56] = p.pType() | opposite(p.pColor())
+			}
+		}
+		if evaluate(b) != -evaluate(mirrored) {
+			t.Fatal("swapping colors and flipping ranks must negate evaluation")
+		}
+		if b != original {
+			t.Fatal("evaluation changed board")
+		}
+	}
+	b, _ := boardFromFEN(startFEN)
+	if evaluate(b) != 0 {
+		t.Fatal("starting position should be balanced")
+	}
+}
+
+func TestPiecePlacement(t *testing.T) {
+	for _, tc := range []struct {
+		piece         Piece
+		worse, better string
+	}{
+		{Knight, "a1", "d4"},
+		{Bishop, "a1", "d4"},
+		{Pawn, "e2", "e4"},
+		{Rook, "a1", "a7"},
+		{Queen, "a1", "d4"},
+		{King, "a1", "d4"},
+	} {
+		worse, _ := coordinateToIndex(tc.worse)
+		better, _ := coordinateToIndex(tc.better)
+		var before, after Board
+		before.squares[worse], after.squares[better] = White|tc.piece, White|tc.piece
+		if evaluate(after) <= evaluate(before) {
+			t.Errorf("white %d should prefer %s to %s", tc.piece, tc.better, tc.worse)
+		}
+		before, after = Board{}, Board{}
+		before.squares[worse^56], after.squares[better^56] = Black|tc.piece, Black|tc.piece
+		if evaluate(after) >= evaluate(before) {
+			t.Errorf("black %d improvement must lower White's score", tc.piece)
+		}
+	}
+}
+
+func TestKingPhaseBlend(t *testing.T) {
+	for _, queens := range []int{0, 3, 6, 7} {
+		var before Board
+		before.squares[60], before.squares[4] = White|King, Black|King
+		for i := 0; i < queens; i++ {
+			before.squares[8+i] = White | Queen
+		}
+		after := before
+		after.squares[60], after.squares[27] = None, White|King
+		phase := min(queens*4, 24)
+		startBonus := (pieceSquareTables[King][60]*phase + endgameKingTable[60]*(24-phase)) / 24
+		endBonus := (pieceSquareTables[King][27]*phase + endgameKingTable[27]*(24-phase)) / 24
+		if got := evaluate(after) - evaluate(before); got != endBonus-startBonus {
+			t.Fatalf("phase %d: got %d want %d", phase, got, endBonus-startBonus)
+		}
+		if phase == 0 && evaluate(after) <= evaluate(before) {
+			t.Fatal("endgame king should favor the center")
+		}
+		if phase == 24 && evaluate(after) >= evaluate(before) {
+			t.Fatal("opening king should favor shelter")
+		}
+		var mirroredBefore, mirroredAfter Board
+		for square, p := range before.squares {
+			if p != None {
+				mirroredBefore.squares[square^56] = opposite(p.pColor()) | p.pType()
+			}
+		}
+		for square, p := range after.squares {
+			if p != None {
+				mirroredAfter.squares[square^56] = opposite(p.pColor()) | p.pType()
+			}
+		}
+		if evaluate(mirroredBefore) != -evaluate(before) || evaluate(mirroredAfter) != -evaluate(after) {
+			t.Fatal("king blend is not symmetric")
+		}
+	}
+}
+
+func TestBishopPairBonus(t *testing.T) {
+	for _, color := range []Piece{White, Black} {
+		var b Board
+		sign := 1
+		if color == Black {
+			sign = -1
+		}
+		materialAndSquares := 0
+		for i, square := range []int{58, 61, 42} {
+			target := square
+			if color == Black {
+				target ^= 56
+			}
+			b.squares[target] = color | Bishop
+			materialAndSquares += 330 + pieceSquareTables[Bishop][square]
+			want := materialAndSquares
+			if i >= 1 {
+				want += 30
+			}
+			if got := evaluate(b); got != sign*want {
+				t.Fatalf("%d bishops of color %d: got %d want %d", i+1, color, got, sign*want)
+			}
+		}
+	}
+	var b Board
+	b.squares[58], b.squares[61] = White|Bishop, White|Bishop
+	b.squares[2], b.squares[5] = Black|Bishop, Black|Bishop
+	if evaluate(b) != 0 {
+		t.Fatal("equal bishop pairs should balance")
+	}
+}
+
+func TestPawnPenalties(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		squares []string
+		penalty int
+	}{
+		{"no pawns", nil, 0},
+		{"isolated", []string{"d4"}, 15},
+		{"connected", []string{"d4", "e2"}, 0},
+		{"doubled isolated", []string{"d4", "d3"}, 40},
+		{"tripled isolated", []string{"d4", "d3", "d2"}, 65},
+		{"doubled supported", []string{"d4", "d3", "e2"}, 10},
+		{"tripled supported", []string{"d4", "d3", "d2", "e2"}, 20},
+		{"edge isolated", []string{"a4"}, 15},
+		{"edge supported", []string{"a4", "b2"}, 0},
+		{"edges do not connect", []string{"a4", "h4"}, 30},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, color := range []Piece{White, Black} {
+				var b Board
+				raw := 0
+				for _, s := range tc.squares {
+					square, err := coordinateToIndex(s)
+					if err != nil {
+						t.Fatal(err)
+					}
+					passed := [8]int{0, 100, 60, 35, 20, 10, 5, 0}
+					raw += 100 + pieceSquareTables[Pawn][square] + passed[square/8]
+					if color == Black {
+						square ^= 56
+					}
+					b.squares[square] = color | Pawn
+				}
+				original := b
+				want := raw - tc.penalty
+				if color == Black {
+					want = -want
+				}
+				if got := evaluate(b); got != want {
+					t.Fatalf("color %d: got %d want %d", color, got, want)
+				}
+				if b != original {
+					t.Fatal("evaluation changed board")
+				}
+			}
+		})
+	}
+	var b Board
+	raw := 0
+	for _, tc := range []struct {
+		square string
+		color  Piece
+	}{{"d4", White}, {"e5", Black}, {"f5", Black}} {
+		square, _ := coordinateToIndex(tc.square)
+		b.squares[square] = tc.color | Pawn
+		if tc.color == White {
+			raw += 100 + pieceSquareTables[Pawn][square]
+		} else {
+			raw -= 100 + pieceSquareTables[Pawn][square^56]
+			if tc.square == "f5" {
+				raw -= 20
+			}
+		}
+	}
+	if got := evaluate(b); got != raw-15 {
+		t.Fatal("enemy pawns should not prevent isolation")
+	}
+	start, _ := boardFromFEN(startFEN)
+	if evaluate(start) != 0 {
+		t.Fatal("starting position should remain balanced")
+	}
+}
+
+func TestPassedPawnBonuses(t *testing.T) {
+	for _, tc := range []struct {
+		square  string
+		enemies []string
+		want    int
+	}{
+		{"e2", nil, 5},
+		{"e3", nil, 10},
+		{"e4", nil, 20},
+		{"e5", nil, 35},
+		{"e6", nil, 60},
+		{"e7", nil, 100},
+		{"e4", []string{"e6"}, 0},
+		{"e4", []string{"d6"}, 0},
+		{"e4", []string{"f5"}, 0},
+		{"e4", []string{"g6"}, 20},
+		{"e4", []string{"e3"}, 20},
+		{"e4", []string{"d4"}, 20},
+		{"a4", []string{"b5"}, 0},
+		{"h4", []string{"g5"}, 0},
+		{"a4", []string{"h5"}, 20},
+		{"h4", []string{"a5"}, 20},
+	} {
+		for _, color := range []Piece{White, Black} {
+			square, err := coordinateToIndex(tc.square)
+			if err != nil {
+				t.Fatal(err)
+			}
+			side := 0
+			if color == Black {
+				side = 1
+				square ^= 56
+			}
+			var ranks [2][8]uint8
+			ranks[side][square%8] |= 1 << (square / 8)
+			for _, s := range tc.enemies {
+				enemySquare, err := coordinateToIndex(s)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if color == Black {
+					enemySquare ^= 56
+				}
+				ranks[1-side][enemySquare%8] |= 1 << (enemySquare / 8)
+			}
+			if got := passedPawnBonus(ranks, square, color); got != tc.want {
+				t.Fatalf("%s vs %v color %d got %d want %d", tc.square, tc.enemies, color, got, tc.want)
+			}
+		}
+	}
+}
+
+func TestPassedPawnEvaluation(t *testing.T) {
+	var white, black Board
+	square, _ := coordinateToIndex("e4")
+	white.squares[square] = White | Pawn
+	black.squares[square^56] = Black | Pawn
+	want := 100 + pieceSquareTables[Pawn][square] + 20 - isolatedPawnPenalty
+	if evaluate(white) != want || evaluate(black) != -want {
+		t.Fatal("passed pawn bonus missing from evaluation")
+	}
+	b, err := boardFromFEN("7k/8/8/8/4P3/8/8/7K w - - 0 1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := b
+	evaluate(b)
+	if b != original {
+		t.Fatal("evaluation changed board")
+	}
+}
