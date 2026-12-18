@@ -17,29 +17,38 @@ var benchmarkPositions = []struct {
 func BenchmarkSearch(b *testing.B) {
 	for _, tc := range benchmarkPositions {
 		b.Run(fmt.Sprintf("%s/depth%d", tc.name, tc.depth), func(b *testing.B) {
-			board, err := boardFromFEN(tc.fen)
-			if err != nil {
-				b.Fatal(err)
-			}
-			var totalNodes uint64
-			b.ReportAllocs()
-			b.ResetTimer()
-			for i := 0; i < b.N; i++ {
-				var final SearchInfo
-				_, ok := Search(board, tc.depth, func(info SearchInfo) {
-					final = info
-				})
-				if !ok || final.Depth != tc.depth {
-					b.Fatalf("search stopped at depth %d, want %d", final.Depth, tc.depth)
-				}
-				// Each report already includes nodes from earlier iterations.
-				totalNodes += final.Nodes
-			}
-			b.StopTimer()
-			b.ReportMetric(float64(totalNodes)/float64(b.N), "nodes/op")
-			b.ReportMetric(float64(totalNodes)/b.Elapsed().Seconds(), "nodes/s")
+			benchmarkSearch(b, tc.fen, tc.depth)
 		})
 	}
+}
+
+// Depth 8 puts the transposition table under sustained replacement pressure.
+func BenchmarkDeepSearch(b *testing.B) {
+	benchmarkSearch(b, startFEN, 8)
+}
+
+func benchmarkSearch(b *testing.B, fen string, depth int) {
+	board, err := boardFromFEN(fen)
+	if err != nil {
+		b.Fatal(err)
+	}
+	var totalNodes uint64
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		var final SearchInfo
+		_, ok := Search(board, depth, func(info SearchInfo) {
+			final = info
+		})
+		if !ok || final.Depth != depth {
+			b.Fatalf("search stopped at depth %d, want %d", final.Depth, depth)
+		}
+		// Each report already includes nodes from earlier iterations.
+		totalNodes += final.Nodes
+	}
+	b.StopTimer()
+	b.ReportMetric(float64(totalNodes)/float64(b.N), "nodes/op")
+	b.ReportMetric(float64(totalNodes)/b.Elapsed().Seconds(), "nodes/s")
 }
 
 func BenchmarkGenerateLegalMoves(b *testing.B) {

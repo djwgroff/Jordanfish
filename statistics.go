@@ -38,7 +38,8 @@ func principalVariation(b Board, first Move, depth int, table transpositionTable
 		}
 		pv = append(pv, move)
 		b.makeMove(move)
-		entry, ok := table[tableKey(b)]
+		key := tableKey(b)
+		entry, ok := table.bucket(key).lookup(key)
 		if !ok || entry.bound != exactScore || entry.depth < depth-len(pv) {
 			break
 		}

@@ -69,7 +69,7 @@ func TestSearchNodeCounts(t *testing.T) {
 	}
 	h := new(moveHeuristics)
 	h.stats = &SearchInfo{}
-	table := make(transpositionTable)
+	table := newTranspositionTable(1)
 	searchWithOrdering(b, 1, -infinity, infinity, 0, table, h)
 	before := h.stats.Nodes
 	searchWithOrdering(b, 1, -infinity, infinity, 0, table, h)

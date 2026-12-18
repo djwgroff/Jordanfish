@@ -3,7 +3,7 @@
 A Go chess engine with UCI support.
 
 - Minimax with alpha-beta pruning, iterative deepening, and quiescence search
-- Transposition table, killer moves, and history ordering
+- Depth-preferred transposition table, killer moves, and history ordering
 - Piece-square tables, endgame king evaluation, and pawn structure evaluation
 - UCI reports for depth, score, nodes, time, NPS, and principal variation
 
@@ -42,6 +42,13 @@ The default runs the search benchmarks with five samples of three searches per
 position. The second example runs all benchmarks. Both versions use the current
 `benchmark_test.go` in temporary directories, so your checkout stays in place.
 Older revisions must still support the functions used by the benchmarks.
+
+To exercise transposition table replacement, compare the starting position
+at depth 8. This longer benchmark is separate from the default search suite.
+
+```powershell
+.\benchmark.ps1 -Bench '^BenchmarkDeepSearch$' -Benchtime 1x -Samples 3
+```
 
 The table compares medians and shows percentage changes from the baseline.
 Lower time per search is better. Check `nodes/op` to see if the engine searched

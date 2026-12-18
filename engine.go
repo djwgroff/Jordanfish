@@ -110,7 +110,7 @@ func Search(b Board, depth int, report func(SearchInfo)) (Move, bool) {
 	if depth < 1 {
 		return Move{}, false
 	}
-	table := make(transpositionTable)
+	table := newTranspositionTable(depth)
 	heuristics := new(moveHeuristics)
 	var info SearchInfo
 	if report != nil {
@@ -138,7 +138,7 @@ func Search(b Board, depth int, report func(SearchInfo)) (Move, bool) {
 }
 
 func minimax(b Board, depth, alpha, beta, ply int) (int, Move, bool) {
-	return search(b, depth, alpha, beta, ply, make(transpositionTable))
+	return search(b, depth, alpha, beta, ply, newTranspositionTable(depth))
 }
 
 func search(b Board, depth, alpha, beta, ply int, table transpositionTable) (int, Move, bool) {
@@ -153,7 +153,8 @@ func searchWithOrdering(b Board, depth, alpha, beta, ply int, table transpositio
 		heuristics.stats.Nodes++
 	}
 	key := tableKey(b)
-	entry, cached := table[key]
+	bucket := table.bucket(key)
+	entry, cached := bucket.lookup(key)
 	if cached && entry.depth >= depth {
 		score := scoreFromTable(entry.score, ply)
 		if entry.bound == exactScore || entry.bound == lowerBound && score >= beta || entry.bound == upperBound && score <= alpha {
@@ -207,7 +208,7 @@ func searchWithOrdering(b Board, depth, alpha, beta, ply int, table transpositio
 	} else if bestScore >= originalBeta {
 		bound = lowerBound
 	}
-	table.store(key, tableEntry{depth, scoreToTable(bestScore, ply), bound, best})
+	bucket.store(key, tableEntry{depth, scoreToTable(bestScore, ply), bound, best})
 	return bestScore, best, true
 }
 
