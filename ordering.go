@@ -1,6 +1,6 @@
 package main
 
-import "sort"
+import "slices"
 
 const historyLimit = 16384
 
@@ -51,16 +51,16 @@ func (h *moveHeuristics) score(b Board, m Move, ply int) int {
 }
 
 func (h *moveHeuristics) order(b Board, moves []Move, ply int) {
-	sort.SliceStable(moves, func(i, j int) bool {
-		return h.score(b, moves[i], ply) > h.score(b, moves[j], ply)
+	slices.SortStableFunc(moves, func(left, right Move) int {
+		return h.score(b, right, ply) - h.score(b, left, ply)
 	})
 }
 
 // promotions first then most valuable victim and least valuable attacker
 // keep the original order for ties
 func orderMoves(b Board, moves []Move) {
-	sort.SliceStable(moves, func(i, j int) bool {
-		return moveOrderScore(b, moves[i]) > moveOrderScore(b, moves[j])
+	slices.SortStableFunc(moves, func(left, right Move) int {
+		return moveOrderScore(b, right) - moveOrderScore(b, left)
 	})
 }
 
