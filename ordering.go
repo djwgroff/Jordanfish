@@ -1,7 +1,5 @@
 package main
 
-import "slices"
-
 const historyLimit = 16384
 
 type moveHeuristics struct {
@@ -23,15 +21,11 @@ func (h *moveHeuristics) recordCutoff(b Board, m Move, depth, ply int) {
 		h.killers[ply][1] = h.killers[ply][0]
 		h.killers[ply][0] = m
 	}
-	side := 0
-	if b.colorToMove == Black {
-		side = 1
-	}
-	score := &h.history[side][m.from][m.to]
+	score := &h.history[b.colorToMove.sideIndex()][m.from][m.to]
 	*score = min(historyLimit, *score+depth*depth)
 }
 
-func (h *moveHeuristics) score(b Board, m Move, ply int) int {
+func (h *moveHeuristics) score(b *Board, m Move, ply int) int {
 	if tactical := moveOrderScore(b, m); tactical > 0 {
 		return 3*historyLimit + tactical
 	}
@@ -43,29 +37,47 @@ func (h *moveHeuristics) score(b Board, m Move, ply int) int {
 			return 2*historyLimit + 1
 		}
 	}
-	side := 0
-	if b.colorToMove == Black {
-		side = 1
-	}
-	return h.history[side][m.from][m.to]
+	return h.history[b.colorToMove.sideIndex()][m.from][m.to]
 }
 
 func (h *moveHeuristics) order(b Board, moves []Move, ply int) {
-	slices.SortStableFunc(moves, func(left, right Move) int {
-		return h.score(b, right, ply) - h.score(b, left, ply)
+	sortMoves(moves, func(m Move) int {
+		return h.score(&b, m, ply)
 	})
 }
 
-// promotions first then most valuable victim and least valuable attacker
-// keep the original order for ties
 func orderMoves(b Board, moves []Move) {
-	slices.SortStableFunc(moves, func(left, right Move) int {
-		return moveOrderScore(b, right) - moveOrderScore(b, left)
+	sortMoves(moves, func(m Move) int {
+		return moveOrderScore(&b, m)
 	})
 }
 
-func moveOrderScore(b Board, m Move) int {
+// Score each move once. Stable insertion sort keeps tied moves in generation
+// order and only shifts moves that have a lower score.
+func sortMoves(moves []Move, score func(Move) int) {
+	if len(moves) < 2 {
+		return
+	}
+	var small [64]int
+	scores := small[:]
+	if len(moves) > len(scores) {
+		scores = make([]int, len(moves))
+	}
+	for i, move := range moves {
+		value := score(move)
+		j := i
+		for j > 0 && scores[j-1] < value {
+			scores[j] = scores[j-1]
+			moves[j] = moves[j-1]
+			j--
+		}
+		scores[j] = value
+		moves[j] = move
+	}
+}
 
+// Promotions first, then most valuable victim and least valuable attacker.
+func moveOrderScore(b *Board, m Move) int {
 	ranks := [7]int{0, 6, 1, 2, 3, 4, 5}
 	victim := b.squares[m.to].pType()
 	if m.isEnPassant {

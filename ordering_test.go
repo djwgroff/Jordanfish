@@ -1,6 +1,28 @@
 package main
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
+
+func TestSortMovesStable(t *testing.T) {
+	for _, n := range []int{2, 32, 64, 65, 128} {
+		moves := make([]Move, n)
+		for i := range moves {
+			moves[i] = Move{from: i / 8, to: 16 + i%8}
+		}
+		want := slices.Clone(moves)
+		slices.SortStableFunc(want, func(a, b Move) int { return b.to - a.to })
+		calls := 0
+		sortMoves(moves, func(m Move) int {
+			calls++
+			return m.to
+		})
+		if calls != n || !slices.Equal(moves, want) {
+			t.Fatalf("ordering %d moves used %d scores, stable order = %t", n, calls, slices.Equal(moves, want))
+		}
+	}
+}
 
 func TestCaptureOrdering(t *testing.T) {
 	for _, tc := range []struct {

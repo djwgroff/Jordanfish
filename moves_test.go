@@ -112,6 +112,24 @@ func TestCastling(t *testing.T) {
 	}
 }
 
+func TestCastleVisitorStopsEarly(t *testing.T) {
+	b := position(t, "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1")
+	var castles []Move
+	visitMoves(b, false, func(m Move) bool {
+		if b.squares[m.from].pType() == King && abs(m.to-m.from) == 2 {
+			castles = append(castles, m)
+			return true
+		}
+		if len(castles) != 0 {
+			t.Fatal("continued after the visitor requested a stop")
+		}
+		return false
+	})
+	if len(castles) != 1 || castles[0].String() != "e1g1" {
+		t.Fatalf("expected only the first castle, got %v", castles)
+	}
+}
+
 func TestPinnedPieces(t *testing.T) {
 	for _, tc := range []struct {
 		fen    string

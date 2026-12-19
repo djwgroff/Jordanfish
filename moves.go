@@ -16,6 +16,12 @@ func abs(n int) int {
 var directions = [][2]int{{-1, 0}, {1, 0}, {0, -1}, {0, 1}, {-1, -1}, {-1, 1}, {1, -1}, {1, 1}}
 var knightSteps = [][2]int{{-2, -1}, {-2, 1}, {2, -1}, {2, 1}, {-1, -2}, {-1, 2}, {1, -2}, {1, 2}}
 
+// Moving a rook or capturing it on its home square revokes that right.
+var rookRights = [64]byte{
+	0: blackQueenSide, 7: blackKingSide,
+	56: whiteQueenSide, 63: whiteKingSide,
+}
+
 func onBoard(rank, file int) bool { return rank >= 0 && rank < 8 && file >= 0 && file < 8 }
 
 func (b *Board) makeMove(m Move) Board {
@@ -43,14 +49,7 @@ func (b *Board) makeMove(m Move) Board {
 		}
 	}
 
-	for _, c := range []struct {
-		square int
-		right  byte
-	}{{63, whiteKingSide}, {56, whiteQueenSide}, {7, blackKingSide}, {0, blackQueenSide}} {
-		if m.from == c.square || m.to == c.square {
-			b.castling &^= c.right
-		}
-	}
+	b.castling &^= rookRights[m.from] | rookRights[m.to]
 	b.enPassant = -1
 	if p.pType() == Pawn && abs(m.to-m.from) == 16 {
 		b.enPassant = (m.from + m.to) / 2
@@ -292,25 +291,20 @@ func visitMoves(b Board, tacticalOnly bool, visit func(Move) bool) {
 				}
 			}
 		}
-		if !tacticalOnly && p.pType() == King {
-			for _, m := range castleMoves(b, from) {
-				if visit(m) {
-					return
-				}
-			}
+		if !tacticalOnly && p.pType() == King && visitCastles(b, from, visit) {
+			return
 		}
 	}
 }
 
-func castleMoves(b Board, from int) []Move {
+func visitCastles(b Board, from int, visit func(Move) bool) bool {
 	home, kingSide, queenSide := 60, whiteKingSide, whiteQueenSide
 	if b.colorToMove == Black {
 		home, kingSide, queenSide = 4, blackKingSide, blackQueenSide
 	}
 	if b.castling&(kingSide|queenSide) == 0 || from != home || squareAttacked(b, home, opposite(b.colorToMove)) {
-		return nil
+		return false
 	}
-	var moves []Move
 	for _, c := range []struct {
 		right      byte
 		step, rook int
@@ -331,9 +325,10 @@ func castleMoves(b Board, from int) []Move {
 		// move the king off its starting square before checking the transit square
 		transit := b
 		transit.makeMove(Move{from: home, to: home + c.step})
-		if !squareAttacked(transit, home+c.step, opposite(b.colorToMove)) {
-			moves = append(moves, Move{from: home, to: home + 2*c.step})
+		if !squareAttacked(transit, home+c.step, opposite(b.colorToMove)) &&
+			visit(Move{from: home, to: home + 2*c.step}) {
+			return true
 		}
 	}
-	return moves
+	return false
 }

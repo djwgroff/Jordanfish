@@ -3,102 +3,9 @@ package main
 import "time"
 
 const (
-	mateScore           = 1_000_000
-	infinity            = 1_000_000_000
-	bishopPairBonus     = 30
-	openingPhase        = 24
-	doubledPawnPenalty  = 10
-	isolatedPawnPenalty = 15
+	mateScore = 1_000_000
+	infinity  = 1_000_000_000
 )
-
-// positive scores favor white
-func evaluate(b Board) int {
-	values := [7]int{0, 0, 100, 320, 330, 500, 900}
-	phaseWeights := [7]int{0, 0, 0, 1, 1, 2, 4}
-	phase := 0
-	var pawns [2][8]int
-	var pawnRanks [2][8]uint8
-	for square, p := range b.squares {
-		phase += phaseWeights[p.pType()]
-		if p.pType() == Pawn {
-			side := 0
-			if p.pColor() == Black {
-				side = 1
-			}
-			pawns[side][square%8]++
-			pawnRanks[side][square%8] |= 1 << (square / 8)
-		}
-	}
-	phase = min(phase, openingPhase)
-	whiteBishops, blackBishops := 0, 0
-	score := 0
-	for square, p := range b.squares {
-		if p == None {
-			continue
-		}
-		tableSquare := square
-		if p.pColor() == Black {
-			tableSquare ^= 56 // flip ranks and keep the file
-		}
-		bonus := pieceSquareTables[p.pType()][tableSquare]
-		if p.pType() == Pawn {
-			bonus += passedPawnBonus(pawnRanks, square, p.pColor())
-		}
-		if p.pType() == King {
-			bonus = (bonus*phase + endgameKingTable[tableSquare]*(openingPhase-phase)) / openingPhase
-		}
-		value := values[p.pType()] + bonus
-		if p.pColor() == White {
-			score += value
-			if p.pType() == Bishop {
-				whiteBishops++
-			}
-		} else {
-			score -= value
-			if p.pType() == Bishop {
-				blackBishops++
-			}
-		}
-	}
-	if whiteBishops >= 2 {
-		score += bishopPairBonus
-	}
-	if blackBishops >= 2 {
-		score -= bishopPairBonus
-	}
-	return score - pawnPenalty(pawns[0]) + pawnPenalty(pawns[1])
-}
-
-func passedPawnBonus(pawns [2][8]uint8, square int, color Piece) int {
-	rank, file := square/8, square%8
-	enemy, advance := 1, 7-rank
-	ahead := uint8((1 << rank) - 1)
-	if color == Black {
-		enemy, advance = 0, rank
-		ahead = ^uint8((1 << (rank + 1)) - 1)
-	}
-	for f := max(0, file-1); f <= min(7, file+1); f++ {
-		if pawns[enemy][f]&ahead != 0 {
-			return 0
-		}
-	}
-	bonuses := [8]int{0, 5, 10, 20, 35, 60, 100, 0}
-	return bonuses[advance]
-}
-
-func pawnPenalty(files [8]int) int {
-	penalty := 0
-	for file, count := range files {
-		if count == 0 {
-			continue
-		}
-		penalty += (count - 1) * doubledPawnPenalty
-		if (file == 0 || files[file-1] == 0) && (file == 7 || files[file+1] == 0) {
-			penalty += count * isolatedPawnPenalty
-		}
-	}
-	return penalty
-}
 
 // returns no move for an invalid depth or a finished position
 // search ignores repetition history and optional draw claims
@@ -231,57 +138,50 @@ func terminalScore(b Board, moves []Move, ply int) (int, bool) {
 const maxQuiescencePly = 16
 
 func quiescence(b Board, alpha, beta, ply, extraPly int) int {
-	return quiescenceWithStats(b, alpha, beta, ply, extraPly, nil)
-}
-
-func quiescenceWithStats(b Board, alpha, beta, ply, extraPly int, stats *SearchInfo) int {
-	return quiescenceBuffered(b, alpha, beta, ply, extraPly, stats, new(moveBuffers))
+	return quiescenceBuffered(b, alpha, beta, ply, extraPly, nil, new(moveBuffers))
 }
 
 func quiescenceBuffered(b Board, alpha, beta, ply, extraPly int, stats *SearchInfo, buffers *moveBuffers) int {
 	if stats != nil {
 		stats.Nodes++
 	}
-	inCheck := kingAttacked(b, b.colorToMove)
+	maximizing := b.colorToMove == White
+	bestScore := infinity
 	var moves []Move
-	if inCheck {
+	if kingAttacked(b, b.colorToMove) {
+		// A side in check must search evasions, including quiet moves.
 		moves = buffers.generate(b, ply, false)
 		if score, finished := terminalScore(b, moves, ply); finished {
 			return score
+		}
+		if extraPly >= maxQuiescencePly {
+			return evaluate(b)
+		}
+		if maximizing {
+			bestScore = -infinity
 		}
 	} else {
 		if b.insufficientMaterial() || b.halfmove >= 150 {
 			return 0
 		}
-		moves = buffers.generate(b, ply, true)
-		if len(moves) == 0 && !hasLegalMove(b) {
-			return 0
+		standPat := evaluate(b)
+		cutoff := maximizing && standPat >= beta || !maximizing && standPat <= alpha
+		if !cutoff && extraPly < maxQuiescencePly {
+			moves = buffers.generate(b, ply, true)
 		}
-	}
-	standPat := evaluate(b)
-	// cap extensions so checking sequences cannot run indefinitely
-	if extraPly >= maxQuiescencePly {
-		return standPat
-	}
-
-	maximizing := b.colorToMove == White
-	bestScore := standPat
-	if inCheck {
-		// being in check means we have to search a reply instead of standing pat
-		bestScore = infinity
+		if len(moves) == 0 {
+			// Even at a cutoff, stalemate takes precedence over standing pat.
+			if !hasLegalMove(b) {
+				return 0
+			}
+			return standPat
+		}
+		bestScore = standPat
 		if maximizing {
-			bestScore = -infinity
+			alpha = max(alpha, standPat)
+		} else {
+			beta = min(beta, standPat)
 		}
-	} else if maximizing {
-		if standPat >= beta {
-			return standPat
-		}
-		alpha = max(alpha, standPat)
-	} else {
-		if standPat <= alpha {
-			return standPat
-		}
-		beta = min(beta, standPat)
 	}
 	orderMoves(b, moves)
 	for _, move := range moves {

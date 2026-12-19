@@ -81,6 +81,25 @@ func TestQuiescenceTactics(t *testing.T) {
 	}
 }
 
+func TestStandPatCutoff(t *testing.T) {
+	for _, fen := range []string{
+		"7k/8/8/3q4/8/8/8/K2R4 w - - 0 1",
+		"k2r4/8/8/8/3Q4/8/8/7K b - - 0 1",
+	} {
+		b := position(t, fen)
+		static := evaluate(b)
+		alpha, beta := static-1, static
+		if b.colorToMove == Black {
+			alpha, beta = static, static+1
+		}
+		var buffers moveBuffers
+		got := quiescenceBuffered(b, alpha, beta, 0, 0, nil, &buffers)
+		if got != static || len(buffers.plies) != 0 {
+			t.Fatalf("expected cutoff at %d before building tactical moves, got %d with %d buffers", static, got, len(buffers.plies))
+		}
+	}
+}
+
 func TestQuiescenceCheckEvasions(t *testing.T) {
 	b, err := boardFromFEN("1k4r1/8/8/8/8/8/5P1P/R4RK1 w - - 0 1")
 	if err != nil {

@@ -36,10 +36,17 @@ func (p Piece) pColor() Piece {
 }
 
 func (p Piece) pType() Piece {
-	return p & (Piece(0b00000111))
+	return p & 0b111
+}
+
+func (p Piece) sideIndex() int {
+	if p.pColor() == Black {
+		return 1
+	}
+	return 0
 }
 
 func (p Piece) isSlidingPiece() bool {
-	pieceType := p & (Piece(0b00000111))
+	pieceType := p.pType()
 	return pieceType == Bishop || pieceType == Rook || pieceType == Queen
 }
