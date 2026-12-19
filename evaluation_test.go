@@ -6,6 +6,7 @@ func TestEvaluationSymmetry(t *testing.T) {
 	for _, fen := range []string{
 		startFEN,
 		"r3k2r/pp3ppp/2n1bn2/2qp4/3P4/2N1PN2/PPQ1BPPP/R3K2R w KQkq - 0 1",
+		"6k1/5p1p/6p1/7N/2B5/8/5PPP/3Q2K1 w - - 0 1",
 	} {
 		b, err := boardFromFEN(fen)
 		if err != nil {
@@ -62,8 +63,10 @@ func TestKingPhaseBlend(t *testing.T) {
 	for _, queens := range []int{0, 3, 6, 7} {
 		var before Board
 		before.squares[60], before.squares[4] = White|King, Black|King
-		for i := 0; i < queens; i++ {
-			before.squares[8+i] = White | Queen
+		// Keep both king squares off the queens' rays to isolate the phase blend.
+		queenSquares := []int{8, 10, 14, 15, 16, 17, 22}
+		for _, square := range queenSquares[:queens] {
+			before.squares[square] = White | Queen
 		}
 		after := before
 		after.squares[60], after.squares[27] = None, White|King
@@ -103,15 +106,17 @@ func TestBishopPairBonus(t *testing.T) {
 		if color == Black {
 			sign = -1
 		}
-		materialAndSquares := 0
+		withoutPair := 0
 		for i, square := range []int{58, 61, 42} {
 			target := square
 			if color == Black {
 				target ^= 56
 			}
 			b.squares[target] = color | Bishop
-			materialAndSquares += 330 + pieceSquareTables[Bishop][square]
-			want := materialAndSquares
+			// These bishops have 7, 7 and 11 unobstructed destinations.
+			mobility := [...]int{7, 7, 11}
+			withoutPair += 330 + pieceSquareTables[Bishop][square] + (mobility[i]-mobilityBase[Bishop])*mobilityWeight[Bishop]
+			want := withoutPair
 			if i >= 1 {
 				want += 30
 			}
@@ -125,6 +130,80 @@ func TestBishopPairBonus(t *testing.T) {
 	b.squares[2], b.squares[5] = Black|Bishop, Black|Bishop
 	if evaluate(b) != 0 {
 		t.Fatal("equal bishop pairs should balance")
+	}
+}
+
+func TestKnightMobility(t *testing.T) {
+	// d4 and e4 have identical placement bonuses. Only the d4 knight can
+	// reach b3, which is either occupied by White or controlled by Black.
+	for _, fen := range []string{
+		"7k/8/8/8/3N4/1P6/8/7K w - - 0 1",
+		"7k/8/8/8/p2N4/8/8/7K w - - 0 1",
+	} {
+		b := position(t, fen)
+		restricted := evaluate(b)
+		b.squares[35], b.squares[36] = None, White|Knight
+		if delta := evaluate(b) - restricted; delta != mobilityWeight[Knight] {
+			t.Errorf("%s: one extra knight destination worth %d, want %d", fen, delta, mobilityWeight[Knight])
+		}
+	}
+}
+
+func TestKingShelter(t *testing.T) {
+	for _, side := range []int{0, 1} {
+		var pawns [2][8]uint8
+		king, near, far := 63, 6, 5 // h1, second and third ranks
+		if side == 1 {
+			king, near, far = 7, 1, 2
+		}
+		open := kingShelter(pawns, king, side)
+		pawns[1-side][6] = 1 << far
+		semiOpen := kingShelter(pawns, king, side)
+		pawns[side][6] = 1 << far
+		pawns[1-side][6] = 0
+		advanced := kingShelter(pawns, king, side)
+		pawns[side][6] = 1 << near
+		intact := kingShelter(pawns, king, side)
+		if !(open < semiOpen && semiOpen < advanced && advanced < intact) {
+			t.Fatalf("side %d shelter scores: open %d, semi-open %d, advanced %d, intact %d", side, open, semiOpen, advanced, intact)
+		}
+		pawns[side][0] = 1 << near
+		if kingShelter(pawns, king, side) != intact {
+			t.Fatal("shelter wrapped from the h-file to the a-file")
+		}
+	}
+}
+
+func TestKingSafetyTapers(t *testing.T) {
+	// Both king squares have the same placement bonus in each game phase.
+	b := position(t, "4k3/4q3/8/8/8/8/5PPP/1K6 w - - 0 1")
+	sheltered := b
+	sheltered.squares[57], sheltered.squares[62] = None, White|King
+	if evaluate(sheltered) <= evaluate(b) {
+		t.Fatal("king should prefer the pawn shield while a queen remains")
+	}
+	b.squares[12], sheltered.squares[12] = None, None
+	if evaluate(sheltered) != evaluate(b) {
+		t.Fatal("shelter should have no effect in a pawn endgame")
+	}
+}
+
+func TestKingZonePressure(t *testing.T) {
+	// The rook on a1 controls a7 and a8 beside the b8 king. Moving the
+	// king to g8 changes neither the rook's mobility nor king placement.
+	b := position(t, "1k6/8/8/8/8/8/8/R6K b - - 0 1")
+	pressure := evaluate(b)
+	b.squares[1], b.squares[6] = None, Black|King
+	if pressure <= evaluate(b) {
+		t.Fatal("white should benefit from rook attacks beside the black king")
+	}
+
+	// Only the d6 pawn controls c7, next to the black king.
+	b = position(t, "1k6/8/3P4/8/8/7R/8/6KQ b - - 0 1")
+	pressure = evaluate(b)
+	b.squares[19], b.squares[20] = None, White|Pawn
+	if pressure <= evaluate(b) {
+		t.Fatal("white should benefit from pawn attacks beside the black king")
 	}
 }
 

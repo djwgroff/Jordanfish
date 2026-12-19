@@ -5,6 +5,8 @@ A Go chess engine with UCI support.
 - Minimax with alpha-beta pruning, iterative deepening, and quiescence search
 - Depth-preferred transposition table, killer moves, and history ordering
 - Piece-square tables, endgame king evaluation, and pawn structure evaluation
+- Mobility for knights, bishops, rooks, and queens, excluding friendly pieces and squares controlled by enemy pawns
+- King safety based on pawn shelter, open files, and attacks near the king, with less weight as material comes off
 - UCI reports for depth, score, nodes, time, NPS, and principal variation
 
 Build and test:
