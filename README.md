@@ -20,7 +20,8 @@ go test ./...
 ```
 
 For terminal play, run `go run . -cli`. Enter moves like `e2e4` or `a7a8q`.
-Use `engine [depth]` for an engine move, `draw` to offer or accept a draw,
+Use `engine` for a timed move (about one second) or `engine 8` for a fixed
+depth of 8 plies. Use `draw` to offer or accept a draw,
 `claim [move]` to claim a draw, and `resign` or `quit` to finish.
 
 ## UCI time controls
@@ -30,7 +31,7 @@ Run `go run .` for UCI mode. Set a position with `position startpos` or
 
 | Command | Behavior |
 | --- | --- |
-| `go` | Use the configured Depth option (default 6). |
+| `go` | Use the one-second fallback when no clock or search limit is supplied. |
 | `go depth 8` | Search up to 8 plies. |
 | `go movetime 1000` | Spend up to about one second on this move. |
 | `go wtime 60000 btime 45000 winc 1000 binc 1000` | Allocate time from the moving side's clock and increment. |
@@ -41,7 +42,7 @@ Clock searches reserve up to 50 ms, divide the remaining time by `movestogo`
 (default 30), and add 75% of the increment. An iteration can use up to twice
 that target, capped at the available clock. Fixed `movetime` reserves up to
 5 ms and takes priority over the normal allocation, still respecting the clock.
-Timed searches can exceed the default depth. Add `depth N` to cap a search.
+Add `depth N` to cap a timed search. A depth limit applies only to that command.
 
 Use `isready` during search or `stop` to return the last completed iteration's
 best move. If no iteration finished, the engine chooses a legal fallback.

@@ -13,7 +13,8 @@ func TestGoLimits(t *testing.T) {
 		side Piece
 		want searchLimits
 	}{
-		{"", White, searchLimits{depth: 6}},
+		{"", White, searchLimits{depth: 64, timed: true, target: 995 * time.Millisecond, maximum: 995 * time.Millisecond}},
+		{"wtime 5000", Black, searchLimits{depth: 64, timed: true, target: 995 * time.Millisecond, maximum: 995 * time.Millisecond}},
 		{"depth 4", Black, searchLimits{depth: 4}},
 		{"infinite", White, searchLimits{depth: 64, infinite: true}},
 		{"movetime 1000", White, searchLimits{depth: 64, timed: true, target: 995 * time.Millisecond, maximum: 995 * time.Millisecond}},
@@ -25,7 +26,7 @@ func TestGoLimits(t *testing.T) {
 		{"wtime 300 movetime 9999", White, searchLimits{depth: 64, timed: true, target: 270 * time.Millisecond, maximum: 270 * time.Millisecond}},
 		{"wtime 0 winc 2000", White, searchLimits{depth: 64, timed: true}},
 	} {
-		got, err := parseGo(strings.Fields(tc.args), tc.side, 6)
+		got, err := parseGo(strings.Fields(tc.args), tc.side)
 		if err != nil || got != tc.want {
 			t.Errorf("go %s, side %d: got %+v (%v), want %+v", tc.args, tc.side, got, err, tc.want)
 		}
@@ -115,7 +116,6 @@ func TestUCIStopAndReady(t *testing.T) {
 
 func TestUCIMoveTime(t *testing.T) {
 	send, until := interactiveUCI(t)
-	send("setoption name Depth value 1")
 	send("go movetime 100")
 	out := until("bestmove ")
 	if !strings.Contains(out, "info depth 2 ") || strings.Contains(out, "bestmove 0000") {

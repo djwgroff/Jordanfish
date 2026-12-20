@@ -6,7 +6,10 @@ import (
 	"time"
 )
 
-const maxUCIDepth = 64
+const (
+	maxSearchDepth  = 64
+	defaultMoveTime = time.Second
+)
 
 type searchLimits struct {
 	depth    int
@@ -16,9 +19,25 @@ type searchLimits struct {
 	maximum  time.Duration // interrupt an iteration
 }
 
-func parseGo(words []string, color Piece, defaultDepth int) (searchLimits, error) {
-	limits := searchLimits{depth: defaultDepth}
-	var explicitDepth bool
+func moveTimeBudget(duration time.Duration) time.Duration {
+	return duration - min(5*time.Millisecond, duration/20)
+}
+
+func defaultLimits() searchLimits {
+	budget := moveTimeBudget(defaultMoveTime)
+	return searchLimits{depth: maxSearchDepth, timed: true, target: budget, maximum: budget}
+}
+
+func parseSearchDepth(s string) (int, error) {
+	depth, err := strconv.Atoi(s)
+	if err != nil || depth < 1 || depth > maxSearchDepth {
+		return 0, fmt.Errorf("depth must be from 1 to %d", maxSearchDepth)
+	}
+	return depth, nil
+}
+
+func parseGo(words []string, color Piece) (searchLimits, error) {
+	var limits searchLimits
 	var increments [2]time.Duration
 	clocks := [2]time.Duration{-1, -1} // distinguish a missing clock from zero time
 	moveTime := time.Duration(-1)
@@ -38,11 +57,11 @@ func parseGo(words []string, color Piece, defaultDepth int) (searchLimits, error
 			return searchLimits{}, fmt.Errorf("missing %s", name)
 		}
 		if name == "depth" {
-			depth, err := parseUCIDepth(words[i])
+			depth, err := parseSearchDepth(words[i])
 			if err != nil {
 				return searchLimits{}, err
 			}
-			limits.depth, explicitDepth = depth, true
+			limits.depth = depth
 			continue
 		}
 		n, err := strconv.ParseUint(words[i], 10, 32)
@@ -69,8 +88,11 @@ func parseGo(words []string, color Piece, defaultDepth int) (searchLimits, error
 	remaining := clocks[color.sideIndex()]
 	increment := increments[color.sideIndex()]
 	limits.timed = !limits.infinite && (remaining >= 0 || moveTime >= 0)
-	if !explicitDepth && (limits.timed || limits.infinite) {
-		limits.depth = maxUCIDepth
+	if limits.depth == 0 {
+		if !limits.timed && !limits.infinite {
+			return defaultLimits(), nil
+		}
+		limits.depth = maxSearchDepth
 	}
 	if !limits.timed {
 		return limits, nil
@@ -79,7 +101,7 @@ func parseGo(words []string, color Piece, defaultDepth int) (searchLimits, error
 	// Leave time for scheduling and sending the move, even on a short clock.
 	available := remaining - min(50*time.Millisecond, remaining/10)
 	if moveTime >= 0 {
-		budget := moveTime - min(5*time.Millisecond, moveTime/20)
+		budget := moveTimeBudget(moveTime)
 		if remaining >= 0 {
 			budget = min(budget, available)
 		}

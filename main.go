@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strconv"
 	"strings"
+	"time"
 )
 
 func main() {
@@ -120,17 +120,21 @@ func play(input io.Reader) error {
 		}
 		var m Move
 		if len(words) > 0 && words[0] == "engine" {
-			depth := 6
-			var depthErr error
-			if len(words) == 2 {
-				depth, depthErr = strconv.Atoi(words[1])
-			}
-			if len(words) > 2 || depthErr != nil || depth < 1 || depth > 6 {
-				fmt.Println("Use engine [depth], with a depth from 1 to 6.")
+			if len(words) > 2 {
+				fmt.Println("Use engine [depth].")
 				continue
 			}
+			limits := defaultLimits()
+			if len(words) == 2 {
+				depth, depthErr := parseSearchDepth(words[1])
+				if depthErr != nil {
+					fmt.Println(depthErr)
+					continue
+				}
+				limits = searchLimits{depth: depth}
+			}
 			var ok bool
-			m, ok = BestMove(b, depth)
+			m, ok = searchLimited(b, limits, time.Now(), nil, nil)
 			if !ok {
 				fmt.Println("No engine move available.")
 				continue

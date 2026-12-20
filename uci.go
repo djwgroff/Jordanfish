@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"fmt"
 	"io"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -15,7 +14,6 @@ func runUCI(input io.Reader, output io.Writer) error {
 	if err != nil {
 		return err
 	}
-	depth := 6
 	// Keep the command reader responsive. Only one search may be active,
 	// and each complete output line is serialized with command replies.
 	var outputMu sync.Mutex
@@ -44,26 +42,12 @@ func runUCI(input io.Reader, output io.Writer) error {
 		switch words[0] {
 		case "uci":
 			printlnUCI("id name Jordanfish")
-			printlnUCI("option name Depth type spin default 6 min 1 max 64")
 			printlnUCI("uciok")
 		case "isready":
 			printlnUCI("readyok")
 		case "ucinewgame":
 			finish(true)
 			b, _ = boardFromFEN(startFEN)
-		case "setoption":
-			if len(words) >= 3 && words[1] == "name" && strings.EqualFold(words[2], "Depth") {
-				if len(words) != 5 || words[3] != "value" {
-					printlnUCI("info string use setoption name Depth value N")
-					continue
-				}
-				value, err := parseUCIDepth(words[4])
-				if err != nil {
-					printlnUCI("info string", err)
-					continue
-				}
-				depth = value
-			}
 		case "position":
 			next, err := parseUCIPosition(words[1:])
 			if err != nil {
@@ -73,7 +57,7 @@ func runUCI(input io.Reader, output io.Writer) error {
 			finish(true)
 			b = next
 		case "go":
-			limits, err := parseGo(words[1:], b.colorToMove, depth)
+			limits, err := parseGo(words[1:], b.colorToMove)
 			if err != nil {
 				printlnUCI("info string", err)
 				continue
@@ -113,14 +97,6 @@ func runUCI(input io.Reader, output io.Writer) error {
 type uciSearch struct {
 	stop, done chan struct{}
 	infinite   bool
-}
-
-func parseUCIDepth(s string) (int, error) {
-	depth, err := strconv.Atoi(s)
-	if err != nil || depth < 1 || depth > maxUCIDepth {
-		return 0, fmt.Errorf("depth must be from 1 to 64")
-	}
-	return depth, nil
 }
 
 func parseUCIPosition(words []string) (Board, error) {

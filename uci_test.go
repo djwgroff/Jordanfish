@@ -79,7 +79,7 @@ func uciTranscript(t *testing.T, input string) string {
 
 func TestUCIHandshake(t *testing.T) {
 	got := uciTranscript(t, "\nuci\nisready\ndebug on\nstop\nisready\nquit\nuci\n")
-	want := "id name Jordanfish\noption name Depth type spin default 6 min 1 max 64\nuciok\nreadyok\nreadyok\n"
+	want := "id name Jordanfish\nuciok\nreadyok\nreadyok\n"
 	if got != want {
 		t.Fatalf("got %q, want %q", got, want)
 	}
@@ -116,14 +116,13 @@ func TestUCIPosition(t *testing.T) {
 
 func TestUCISearch(t *testing.T) {
 	send, until := interactiveUCI(t)
-	send("setoption name Depth value 1")
 	send("position fen 7k/8/8/3q4/8/8/8/K2R4 w - - 0 1")
-	send("go")
+	send("go depth 1")
 	output := until("bestmove ")
 	send("go depth 2")
 	output += until("bestmove ")
 	send("position startpos moves e2e4 e7e5 nonsense")
-	send("go")
+	send("go depth 1")
 	output += until("bestmove ")
 	if strings.Count(output, "bestmove d1d5\n") != 3 {
 		t.Fatal(output)
@@ -146,7 +145,7 @@ func TestUCISearch(t *testing.T) {
 }
 
 func TestUCINewGame(t *testing.T) {
-	output := uciTranscript(t, "setoption name depth value 1\nposition startpos moves e2e4\nucinewgame\nisready\ngo wtime 1000 btime 1000 depth 1\n")
+	output := uciTranscript(t, "position startpos moves e2e4\nucinewgame\nisready\ngo wtime 1000 btime 1000 depth 1\n")
 	if !strings.HasPrefix(output, "readyok\ninfo depth 1 ") {
 		t.Fatal(output)
 	}
@@ -162,9 +161,18 @@ func TestUCINewGame(t *testing.T) {
 }
 
 func TestUCIInvalidDepth(t *testing.T) {
-	input := "setoption name Depth value 1\nsetoption name Depth value 0\nsetoption name Depth value nope\nsetoption name Depth\ngo depth\ngo depth -1\ngo depth 65\ngo depth nope\nisready\ngo\n"
+	input := "go depth\ngo depth -1\ngo depth 0\ngo depth 65\ngo depth nope\nisready\ngo depth 1\n"
 	output := uciTranscript(t, input)
-	if strings.Count(output, "info string ") != 7 || strings.Count(output, "bestmove ") != 1 || !strings.Contains(output, "readyok\ninfo depth 1 ") {
+	if strings.Count(output, "info string ") != 5 || strings.Count(output, "bestmove ") != 1 || !strings.Contains(output, "readyok\ninfo depth 1 ") {
+		t.Fatal(output)
+	}
+}
+
+func TestUCIDefaultTimedSearch(t *testing.T) {
+	// Timed searches stop as soon as they find mate. A fixed-depth search
+	// would continue reporting iterations after finding the same move.
+	output := uciTranscript(t, "position startpos moves f2f3 e7e5 g2g4\ngo\n")
+	if strings.Count(output, "info depth ") != 1 || !strings.HasSuffix(output, "bestmove d8h4\n") {
 		t.Fatal(output)
 	}
 }
