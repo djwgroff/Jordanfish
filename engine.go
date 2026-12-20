@@ -3,8 +3,9 @@ package main
 import "time"
 
 const (
-	mateScore = 1_000_000
-	infinity  = 1_000_000_000
+	mateScore         = 1_000_000
+	infinity          = 1_000_000_000
+	stopCheckInterval = 128
 )
 
 // returns no move for an invalid depth or a finished position
@@ -14,19 +15,66 @@ func BestMove(b Board, depth int) (Move, bool) {
 }
 
 func Search(b Board, depth int, report func(SearchInfo)) (Move, bool) {
-	if depth < 1 {
+	return searchLimited(b, searchLimits{depth: depth}, time.Now(), nil, report)
+}
+
+// Only the search goroutine updates this state. An interrupted subtree must
+// unwind without updating the table, move ordering, or completed depth.
+type searchControl struct {
+	stats    *SearchInfo
+	stop     <-chan struct{}
+	deadline time.Time
+	aborted  bool
+}
+
+func (c *searchControl) shouldStop() bool {
+	select {
+	case <-c.stop:
+		return true
+	default:
+		return !c.deadline.IsZero() && !time.Now().Before(c.deadline)
+	}
+}
+
+func (c *searchControl) visitNode() bool {
+	if c == nil || c.stats == nil {
+		return true
+	}
+	c.stats.Nodes++
+	// Amortize clock reads over a small batch of nodes, including quiescence.
+	if c.stats.Nodes%stopCheckInterval == 0 && c.shouldStop() {
+		c.aborted = true
+		return false
+	}
+	return true
+}
+
+func searchLimited(b Board, limits searchLimits, start time.Time, stop <-chan struct{}, report func(SearchInfo)) (Move, bool) {
+	if limits.depth < 1 {
 		return Move{}, false
 	}
-	table := newTranspositionTable(depth)
 	heuristics := new(moveHeuristics)
 	var info SearchInfo
-	if report != nil {
+	if report != nil || stop != nil || limits.timed {
 		heuristics.stats = &info
 	}
-	start := time.Now()
+	heuristics.stop = stop
+	if limits.timed {
+		heuristics.deadline = start.Add(limits.maximum)
+	}
+	var table transpositionTable
+	if !heuristics.shouldStop() {
+		table = newTranspositionTable(limits.tableDepth())
+	}
 	var best Move
-	for currentDepth := 1; currentDepth <= depth; currentDepth++ {
+	for currentDepth := 1; currentDepth <= limits.depth; currentDepth++ {
+		if heuristics.shouldStop() {
+			break
+		}
 		score, move, ok := searchWithOrdering(b, currentDepth, -infinity, infinity, 0, table, heuristics)
+		if heuristics.aborted {
+			break
+		}
 		if report != nil {
 			info.Depth, info.Score = currentDepth, score
 			info.PV = nil
@@ -40,6 +88,17 @@ func Search(b Board, depth int, report func(SearchInfo)) (Move, bool) {
 			return Move{}, false
 		}
 		best = move
+		if limits.timed && (time.Since(start) >= limits.target || abs(score) >= mateScore-1024) {
+			break
+		}
+	}
+	if best == (Move{}) {
+		// A zero clock or immediate stop can preempt even depth one.
+		moves := GenerateLegalMoves(b)
+		if _, finished := terminalScore(b, moves, 0); finished {
+			return Move{}, false
+		}
+		return moves[0], true
 	}
 	return best, true
 }
@@ -54,10 +113,10 @@ func search(b Board, depth, alpha, beta, ply int, table transpositionTable) (int
 
 func searchWithOrdering(b Board, depth, alpha, beta, ply int, table transpositionTable, heuristics *moveHeuristics) (int, Move, bool) {
 	if depth == 0 {
-		return quiescenceBuffered(b, alpha, beta, ply, 0, heuristics.stats, heuristics.ensureBuffers()), Move{}, false
+		return quiescenceBuffered(b, alpha, beta, ply, 0, &heuristics.searchControl, heuristics.ensureBuffers()), Move{}, false
 	}
-	if heuristics.stats != nil {
-		heuristics.stats.Nodes++
+	if !heuristics.visitNode() {
+		return 0, Move{}, false
 	}
 	key := tableKey(b)
 	bucket := table.bucket(key)
@@ -93,6 +152,9 @@ func searchWithOrdering(b Board, depth, alpha, beta, ply int, table transpositio
 		next := b
 		next.makeMove(move)
 		score, _, _ := searchWithOrdering(next, depth-1, alpha, beta, ply+1, table, heuristics)
+		if heuristics.aborted {
+			return 0, Move{}, false
+		}
 		if maximizing {
 			if score > bestScore {
 				bestScore, best = score, move
@@ -141,9 +203,9 @@ func quiescence(b Board, alpha, beta, ply, extraPly int) int {
 	return quiescenceBuffered(b, alpha, beta, ply, extraPly, nil, new(moveBuffers))
 }
 
-func quiescenceBuffered(b Board, alpha, beta, ply, extraPly int, stats *SearchInfo, buffers *moveBuffers) int {
-	if stats != nil {
-		stats.Nodes++
+func quiescenceBuffered(b Board, alpha, beta, ply, extraPly int, control *searchControl, buffers *moveBuffers) int {
+	if !control.visitNode() {
+		return 0
 	}
 	maximizing := b.colorToMove == White
 	bestScore := infinity
@@ -187,7 +249,10 @@ func quiescenceBuffered(b Board, alpha, beta, ply, extraPly int, stats *SearchIn
 	for _, move := range moves {
 		next := b
 		next.makeMove(move)
-		score := quiescenceBuffered(next, alpha, beta, ply+1, extraPly+1, stats, buffers)
+		score := quiescenceBuffered(next, alpha, beta, ply+1, extraPly+1, control, buffers)
+		if control != nil && control.aborted {
+			return 0
+		}
 		if maximizing {
 			bestScore = max(bestScore, score)
 			alpha = max(alpha, bestScore)

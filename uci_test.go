@@ -1,11 +1,72 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
+	"io"
 	"strings"
 	"testing"
 	"time"
 )
+
+// Drive an interactive session like a GUI, synchronizing on protocol replies.
+func interactiveUCI(t *testing.T) (func(string), func(string) string) {
+	t.Helper()
+	input, commands := io.Pipe()
+	replies, output := io.Pipe()
+	done := make(chan error, 1)
+	lines := make(chan string, 256)
+	go func() {
+		err := runUCI(input, output)
+		output.Close()
+		input.Close()
+		done <- err
+	}()
+	go func() {
+		defer close(lines)
+		scanner := bufio.NewScanner(replies)
+		for scanner.Scan() {
+			lines <- scanner.Text()
+		}
+	}()
+	t.Cleanup(func() {
+		commands.Close()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Error(err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Error("UCI did not exit")
+		}
+	})
+	send := func(command string) {
+		t.Helper()
+		if _, err := io.WriteString(commands, command+"\n"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	until := func(prefix string) string {
+		t.Helper()
+		var transcript strings.Builder
+		timeout := time.After(3 * time.Second)
+		for {
+			select {
+			case line, ok := <-lines:
+				if !ok {
+					t.Fatalf("unexpected EOF waiting for %q: %s", prefix, transcript.String())
+				}
+				transcript.WriteString(line + "\n")
+				if strings.HasPrefix(line, prefix) {
+					return transcript.String()
+				}
+			case <-timeout:
+				t.Fatalf("timeout waiting for %q: %s", prefix, transcript.String())
+			}
+		}
+	}
+	return send, until
+}
 
 func uciTranscript(t *testing.T, input string) string {
 	t.Helper()
@@ -54,8 +115,16 @@ func TestUCIPosition(t *testing.T) {
 }
 
 func TestUCISearch(t *testing.T) {
-	input := "setoption name Depth value 1\nposition fen 7k/8/8/3q4/8/8/8/K2R4 w - - 0 1\ngo\ngo depth 2\nposition startpos moves e2e4 e7e5 nonsense\ngo\nquit\n"
-	output := uciTranscript(t, input)
+	send, until := interactiveUCI(t)
+	send("setoption name Depth value 1")
+	send("position fen 7k/8/8/3q4/8/8/8/K2R4 w - - 0 1")
+	send("go")
+	output := until("bestmove ")
+	send("go depth 2")
+	output += until("bestmove ")
+	send("position startpos moves e2e4 e7e5 nonsense")
+	send("go")
+	output += until("bestmove ")
 	if strings.Count(output, "bestmove d1d5\n") != 3 {
 		t.Fatal(output)
 	}
@@ -69,7 +138,7 @@ func TestUCISearch(t *testing.T) {
 		"7k/6Q1/5K2/8/8/8/8/8 b - - 0 1",
 		"7k/5K2/6Q1/8/8/8/8/8 b - - 0 1",
 	} {
-		output = uciTranscript(t, "position fen "+fen+"\ngo depth 1\nquit\n")
+		output = uciTranscript(t, "position fen "+fen+"\ngo depth 1\n")
 		if !strings.HasSuffix(output, "bestmove 0000\n") {
 			t.Fatal(output)
 		}
@@ -77,7 +146,7 @@ func TestUCISearch(t *testing.T) {
 }
 
 func TestUCINewGame(t *testing.T) {
-	output := uciTranscript(t, "setoption name depth value 1\nposition startpos moves e2e4\nucinewgame\nisready\ngo wtime 100 btime 100\nquit\n")
+	output := uciTranscript(t, "setoption name depth value 1\nposition startpos moves e2e4\nucinewgame\nisready\ngo wtime 1000 btime 1000 depth 1\n")
 	if !strings.HasPrefix(output, "readyok\ninfo depth 1 ") {
 		t.Fatal(output)
 	}
@@ -93,7 +162,7 @@ func TestUCINewGame(t *testing.T) {
 }
 
 func TestUCIInvalidDepth(t *testing.T) {
-	input := "setoption name Depth value 1\nsetoption name Depth value 0\nsetoption name Depth value nope\nsetoption name Depth\ngo depth\ngo depth -1\ngo depth 65\ngo depth nope\nisready\ngo\nquit\n"
+	input := "setoption name Depth value 1\nsetoption name Depth value 0\nsetoption name Depth value nope\nsetoption name Depth\ngo depth\ngo depth -1\ngo depth 65\ngo depth nope\nisready\ngo\n"
 	output := uciTranscript(t, input)
 	if strings.Count(output, "info string ") != 7 || strings.Count(output, "bestmove ") != 1 || !strings.Contains(output, "readyok\ninfo depth 1 ") {
 		t.Fatal(output)
@@ -130,7 +199,7 @@ func TestUCISearchInfoFormat(t *testing.T) {
 }
 
 func TestUCIStatisticsPerIteration(t *testing.T) {
-	output := uciTranscript(t, "position startpos\ngo depth 3\nquit\n")
+	output := uciTranscript(t, "position startpos\ngo depth 3\n")
 	lines := strings.Split(strings.TrimSpace(output), "\n")
 	if len(lines) != 4 {
 		t.Fatal(output)
