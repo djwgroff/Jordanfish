@@ -2,6 +2,16 @@ package main
 
 import "testing"
 
+func mirrorPieces(b Board) Board {
+	var mirrored Board
+	for square, p := range b.squares {
+		if p != None {
+			mirrored.squares[square^56] = p.pType() | opposite(p.pColor())
+		}
+	}
+	return mirrored
+}
+
 func TestEvaluationSymmetry(t *testing.T) {
 	for _, fen := range []string{
 		startFEN,
@@ -13,13 +23,7 @@ func TestEvaluationSymmetry(t *testing.T) {
 			t.Fatal(err)
 		}
 		original := b
-		var mirrored Board
-		for square, p := range b.squares {
-			if p != None {
-				mirrored.squares[square^56] = p.pType() | opposite(p.pColor())
-			}
-		}
-		if evaluate(b) != -evaluate(mirrored) {
+		if evaluate(b) != -evaluate(mirrorPieces(b)) {
 			t.Fatal("swapping colors and flipping ranks must negate evaluation")
 		}
 		if b != original {
@@ -82,18 +86,7 @@ func TestKingPhaseBlend(t *testing.T) {
 		if phase == 24 && evaluate(after) >= evaluate(before) {
 			t.Fatal("opening king should favor shelter")
 		}
-		var mirroredBefore, mirroredAfter Board
-		for square, p := range before.squares {
-			if p != None {
-				mirroredBefore.squares[square^56] = opposite(p.pColor()) | p.pType()
-			}
-		}
-		for square, p := range after.squares {
-			if p != None {
-				mirroredAfter.squares[square^56] = opposite(p.pColor()) | p.pType()
-			}
-		}
-		if evaluate(mirroredBefore) != -evaluate(before) || evaluate(mirroredAfter) != -evaluate(after) {
+		if evaluate(mirrorPieces(before)) != -evaluate(before) || evaluate(mirrorPieces(after)) != -evaluate(after) {
 			t.Fatal("king blend is not symmetric")
 		}
 	}
@@ -204,6 +197,68 @@ func TestKingZonePressure(t *testing.T) {
 	b.squares[19], b.squares[20] = None, White|Pawn
 	if pressure <= evaluate(b) {
 		t.Fatal("white should benefit from pawn attacks beside the black king")
+	}
+}
+
+func TestRookFileBonuses(t *testing.T) {
+	// Knights block the d- and e-files equally, keeping rook mobility fixed.
+	for _, tc := range []struct {
+		pawn Piece
+		want int
+	}{
+		{None, 0},
+		{Black | Pawn, 10},
+		{White | Pawn, 20},
+	} {
+		before := position(t, "7k/8/8/8/3R4/3NN3/8/7K w - - 0 1")
+		before.squares[51] = tc.pawn // d2
+		after := before
+		after.squares[35], after.squares[36] = None, White|Rook // d4 to e4
+		if delta := evaluate(after) - evaluate(before); delta != tc.want {
+			t.Errorf("pawn %d: white gained %d, want %d", tc.pawn, delta, tc.want)
+		}
+		if delta := evaluate(mirrorPieces(before)) - evaluate(mirrorPieces(after)); delta != tc.want {
+			t.Errorf("pawn %d: black gained %d, want %d", tc.pawn, delta, tc.want)
+		}
+	}
+}
+
+func TestConnectedPassedPawns(t *testing.T) {
+	for _, tc := range []struct {
+		files [8]uint8
+		want  int
+	}{
+		{[8]uint8{1, 1}, 10},
+		{[8]uint8{3, 4}, 20},
+		{[8]uint8{4, 3}, 20},
+		{[8]uint8{6: 6, 7: 6}, 45},
+		{[8]uint8{3, 3, 3}, 40},
+		{[8]uint8{3, 1}, 0},
+		{[8]uint8{3, 0, 3}, 0},
+		{[8]uint8{0: 3, 7: 3}, 0},
+	} {
+		if got := connectedPassedPawnBonus(tc.files); got != tc.want {
+			t.Errorf("passers %v: got %d want %d", tc.files, got, tc.want)
+		}
+	}
+}
+
+func TestConnectedPassedPawnEvaluation(t *testing.T) {
+	// White d4 and e5 are linked. A black pawn on c6 stops d4 from
+	// passing, so e5 keeps its individual bonus but loses the pair bonus.
+	b := position(t, "7k/8/8/4P3/3P4/8/8/7K w - - 0 1")
+	d4 := 100 + pieceSquareTables[Pawn][35]
+	e5 := 100 + pieceSquareTables[Pawn][28]
+	want := d4 + e5 + 20 + 35 + 20 // two passed bonuses plus one pair
+	if evaluate(b) != want || evaluate(mirrorPieces(b)) != -want {
+		t.Fatal("connected passers should gain one pair bonus for either color")
+	}
+
+	b.squares[18] = Black | Pawn // c6
+	c6 := 100 + pieceSquareTables[Pawn][18^56] - isolatedPawnPenalty
+	want = d4 + e5 + 35 - c6
+	if evaluate(b) != want || evaluate(mirrorPieces(b)) != -want {
+		t.Fatal("a passed pawn beside a non-passer should not earn a pair bonus")
 	}
 }
 

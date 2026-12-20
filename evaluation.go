@@ -7,6 +7,8 @@ const (
 	openingPhase        = 24
 	doubledPawnPenalty  = 10
 	isolatedPawnPenalty = 15
+	rookOpenFileBonus   = 20
+	rookSemiOpenBonus   = 10
 )
 
 // Centipawns per reachable square, relative to typical mobility for the piece.
@@ -40,6 +42,7 @@ func evaluate(b Board) int {
 	phase = min(phase, openingPhase)
 	occupied := pieces[0] | pieces[1]
 	var scores, bishops, safety [2]int
+	var passers [2][8]uint8
 	for remaining := occupied; remaining != 0; remaining &= remaining - 1 {
 		square := bits.TrailingZeros64(remaining)
 		p := b.squares[square]
@@ -51,14 +54,22 @@ func evaluate(b Board) int {
 		bonus := pieceSquareTables[p.pType()][tableSquare]
 		switch p.pType() {
 		case Pawn:
-			bonus += passedPawnBonus(pawnRanks, square, p.pColor())
+			if passed := passedPawnBonus(pawnRanks, square, p.pColor()); passed > 0 {
+				bonus += passed
+				// Only the front passer on a doubled file can form a pair.
+				file := square % 8
+				passers[side][file] = max(passers[side][file], uint8(7-tableSquare/8))
+			}
 		case King:
 			bonus = (bonus*phase + endgameKingTable[tableSquare]*(openingPhase-phase)) / openingPhase
 			safety[side] += kingShelter(pawnRanks, square, side)
 		default:
 			kind := p.pType()
-			if kind == Bishop {
+			switch kind {
+			case Bishop:
 				bishops[side]++
+			case Rook:
+				bonus += rookFileBonus(pawnRanks, square%8, side)
 			}
 			// Share the attack map between mobility and pressure on the enemy king.
 			targets := pieceAttacks(kind, square, occupied) &^ pieces[side]
@@ -73,10 +84,38 @@ func evaluate(b Board) int {
 			scores[side] += bishopPairBonus
 		}
 		scores[side] -= pawnPenalty(pawnRanks[side])
+		scores[side] += connectedPassedPawnBonus(passers[side])
 		safety[side] -= bits.OnesCount64(pawnControl[1-side]&kingZone[side]) * kingAttackWeight[Pawn]
 		scores[side] += safety[side] * phase / openingPhase
 	}
 	return scores[0] - scores[1]
+}
+
+func rookFileBonus(pawns [2][8]uint8, file, side int) int {
+	if pawns[side][file] != 0 {
+		return 0
+	}
+	if pawns[1-side][file] != 0 {
+		return rookSemiOpenBonus
+	}
+	return rookOpenFileBonus
+}
+
+// Count each adjacent pair once, using the less advanced pawn's rank.
+// Zero means no passer. Both colors advance from 1 (starting rank) to 6.
+func connectedPassedPawnBonus(passers [8]uint8) int {
+	if passers == [8]uint8{} {
+		return 0
+	}
+	bonuses := [8]int{0, 10, 15, 20, 25, 35, 45, 0}
+	score := 0
+	for file := 1; file < len(passers); file++ {
+		left, right := passers[file-1], passers[file]
+		if left != 0 && right != 0 && abs(int(left)-int(right)) <= 1 {
+			score += bonuses[min(left, right)]
+		}
+	}
+	return score
 }
 
 // Look one and two ranks ahead on the three files around the king. At the

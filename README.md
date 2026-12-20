@@ -5,6 +5,8 @@ A Go chess engine with UCI support.
 - Minimax with alpha-beta pruning, iterative deepening, and quiescence search
 - Depth-preferred transposition table, killer moves, and history ordering
 - Piece-square tables, endgame king evaluation, and pawn structure evaluation
+- Rooks gain 20 centipawns on open files and 10 on files with only enemy pawns.
+- Passed pawns on adjacent files earn a growing bonus when level or one rank apart. Only the front passer on each file counts.
 - Mobility for knights, bishops, rooks, and queens, excluding friendly pieces and squares controlled by enemy pawns
 - King safety based on pawn shelter, open files, and attacks near the king, with less weight as material comes off
 - UCI reports for depth, score, nodes, time, NPS, and principal variation
